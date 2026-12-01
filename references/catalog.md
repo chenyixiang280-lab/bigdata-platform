@@ -6,6 +6,8 @@
 
 `summary`返回实际表数、结构/热度组件和原始覆盖摘要。`table`返回字段、分区、详情、热度及各组件时点。`search --fields`同时匹配字段名和注释，只返回命中表及命中字段，不全量打印目录。
 
+`table` 的 `query_inventory_observation` 记录查询清单的来源与观察时点。`LISTED` 表示当次清单列出，`NOT_LISTED` 表示当次未列出，`null` 表示包内没有这项证据。执行 SELECT 须单独核验。`schema_observation` 记录专项结构读取结果；失败时仍按原时点解释已存结构。
+
 `lineage`返回该表已观察的一层上下游和采集状态。需要多层时对已存在的上游表重复调用；包外节点标为引用，不能假设已取得结构或扩大平台采集。
 
 `sources`列出资产SQL、任务源码与相关任务SQL的路径/版本。`text --kind sql|description|task`按需读取。task模式用于检查任务更名等未能直接关联的原始源码，必须保留关联状态，不把它自动当作当前表的生产逻辑。

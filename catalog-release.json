@@ -1,21 +1,34 @@
 {
   "format_version": 1,
-  "asset_name": "knowledge-20261025.zip",
-  "sha256": "ac0441a34c8fe3649207390a8f78dd21bcf4a1a2d35947c9cd7a9daffae728b7",
-  "source_archive_sha256": "f8b457227a5f584d7496edb0f16e69f80b6ebe90994197853fe7b0666c5268cf",
-  "created_at": "2026-10-27T01:47:43.549296+00:00",
+  "asset_name": "knowledge-20261201.zip",
+  "sha256": "ca201c3d73db9790a2925b5ced2952eb4c8eabcc099c2962c67f6f8276dd14eb",
+  "source_archive_sha256": "87f74d916249b1cdedc6a6c8212a8028fd74b629cb833ecc01dd1a2fdf7eb62f",
+  "created_at": "2026-12-01T06:19:23.843Z",
   "metadata_collected_as_of": "SEE_COMPONENT_TIMESTAMPS",
-  "tables": 7139,
+  "tables": 8522,
   "coverage": {
     "tables_with_sql_evidence": 2887,
     "tables_with_description_evidence": 2318,
     "tables_with_nonempty_lineage": 3748
   },
-  "members": 20870,
-  "bytes": 57232430,
+  "members": 22253,
+  "bytes": 58504135,
   "distribution_validation": "PASS",
   "visibility_required": "public",
+  "skill_version": "1.1.0",
   "repository": "chenyixiang280-lab/bigdata-platform",
-  "release_tag": "knowledge-20261025",
-  "skill_version": "1.0.1"
+  "release_tag": "knowledge-20261201",
+  "database_refresh": {
+    "target_database": "dm_newretail",
+    "development_group": "新零售应用组",
+    "observed_at": "2026-12-01T05:45:34.385464+00:00",
+    "authorized_listed": 1522,
+    "schema_captured": 1522,
+    "added_to_catalog": 1383,
+    "previously_archived_not_listed": 0,
+    "existing_structure_changes": 2,
+    "schema_gaps": 0,
+    "ordinary_fields": 31222,
+    "partition_fields": 738
+  }
 }

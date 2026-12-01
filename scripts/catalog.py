@@ -143,7 +143,9 @@ class Catalog:
         row = self.tables[fqn]
         return {**{k: row.get(k) for k in ('fqn', 'native_id', 'detail', 'schema', 'heat', 'heat_time_window',
                  'schema_status', 'observed_at_by_component', 'source_failure')},
-                'provenance': entry, 'archive_sha256': self.sha256, 'authorization': 'NOT_VERIFIED_BY_METADATA'}
+                'provenance': entry, 'archive_sha256': self.sha256, 'authorization': 'NOT_VERIFIED_BY_METADATA',
+                'query_inventory_observation': row.get('query_inventory_observation'),
+                'schema_observation': row.get('schema_observation')}
 
     def text(self, fqn: str, kind: str, index: int = 0) -> dict:
         entry = self.entry(fqn)
@@ -184,7 +186,8 @@ def difference(old: Catalog, new: Catalog) -> dict:
     for name in sorted(before & after):
         if old.tables[name]['native_id'] != new.tables[name]['native_id']:
             identities.append({'fqn': name, 'old': old.tables[name]['native_id'], 'new': new.tables[name]['native_id']})
-        components = [k for k in ('schema', 'detail', 'heat') if old.tables[name].get(k) != new.tables[name].get(k)]
+        components = [k for k in ('schema', 'detail', 'heat', 'query_inventory_observation')
+                      if old.tables[name].get(k) != new.tables[name].get(k)]
         a, b = old.record(name), new.record(name)
         components += [k for k in ('lineage', 'assets', 'description', 'task_source') if a.get(k) != b.get(k)]
         if components:

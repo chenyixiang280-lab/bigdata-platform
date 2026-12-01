@@ -25,15 +25,15 @@
 
 ```powershell
 gh repo clone chenyixiang280-lab/bigdata-platform "$env:USERPROFILE/.codex/skills/bigdata-platform"
-gh release download knowledge-20261025 --repo chenyixiang280-lab/bigdata-platform --pattern "knowledge-20261025.zip*" --dir <本机知识包目录>
-python "$env:USERPROFILE/.codex/skills/bigdata-platform/scripts/catalog.py" bind --archive <本机知识包目录/knowledge-20261025.zip> --sha256 ac0441a34c8fe3649207390a8f78dd21bcf4a1a2d35947c9cd7a9daffae728b7
+gh release download knowledge-20261201 --repo chenyixiang280-lab/bigdata-platform --pattern "knowledge-20261201.zip*" --dir <本机知识包目录>
+python "$env:USERPROFILE/.codex/skills/bigdata-platform/scripts/catalog.py" bind --archive <本机知识包目录/knowledge-20261201.zip> --sha256 ca201c3d73db9790a2925b5ced2952eb4c8eabcc099c2962c67f6f8276dd14eb
 ```
 
 路径占位符替换为本机实际目录；已有安装目录时不要覆盖或重复clone。Skill内容更新后按宿主要求重新加载技能。日常查表使用绑定，不需要登录大数据平台。
 
 ## 数据版本
 
-知识包以2026-10-25归档为基线，组件有各自采集时点；它不是2026-10-27实时重采结果。共7,139表，2,887表SQL证据、2,318表资产说明、3,748表非空血缘。剩余缺口和历史版本状态在包内保留。
+2026-12-01 新零售应用组的 `dm_newretail` 查询清单列出 1,522 张表，全部取得结构。目录新增 1,383 张表，原有 2 张表结构更新。合并知识包共 8,522 张表。查询权限为当次清单观察，SELECT 执行另行验证。
 
 `catalog-release.json`保存当前知识包的SHA及Release定位。57MB左右知识包放在公开Release资产中，Git只维护技能、脚本和小清单。Skill版本见`VERSION`，与知识包日期独立。
 

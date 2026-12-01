@@ -12,11 +12,13 @@ from catalog import Catalog, bind, digest, difference, member_path
 from package_catalog import package
 
 
-def fixture(path, *, native='id-a', field='amount', status='HISTORICAL_AVAILABLE', code='SELECT 1;', wrong_hash=False):
+def fixture(path, *, native='id-a', field='amount', status='HISTORICAL_AVAILABLE', code='SELECT 1;', wrong_hash=False, observation=None):
     sha=hashlib.sha256(code.encode()).hexdigest()
     row={'fqn':'demo.sales','native_id':native,'detail':{'tableDesc':'销售'},
          'schema':{'fieldsInfos':[{'name':field,'type':'decimal','comment':'销售额'}],
                    'partitions':[{'name':'dt','type':'string'}]},'heat':{'hotValue':None}}
+    if observation:
+        row['query_inventory_observation'] = observation
     record={'fqn':'demo.sales','native_id':native,'lineage':{'status':'OBSERVED_EMPTY','upstream':[],'downstream':[]},
             'assets':{'source_status':status},'description':{'status':'NOT_CAPTURED'}}
     entry={'fqn':row['fqn'],'native_id':native,'record':'tables/a.json','sql_source_status':status,
@@ -57,6 +59,16 @@ class CatalogTests(unittest.TestCase):
         bad=fixture(self.root/'bad.zip',wrong_hash=True)
         with Catalog(bad) as c:
             with self.assertRaisesRegex(ValueError,'HASH_MISMATCH'):c.validate()
+
+    def test_query_inventory_observation_is_distinct_from_select_and_diffed(self):
+        observed = {'status': 'LISTED', 'observed_at': '2026-12-01T05:00:00+00:00', 'select_execution_verified': False}
+        updated = fixture(self.root/'observed.zip', observation=observed)
+        with Catalog(self.archive) as before, Catalog(updated) as after:
+            self.assertIsNone(before.table('demo.sales')['query_inventory_observation'])
+            table = after.table('demo.sales')
+            self.assertEqual(table['query_inventory_observation'], observed)
+            self.assertEqual(table['authorization'], 'NOT_VERIFIED_BY_METADATA')
+            self.assertEqual(difference(before, after)['changed'][0]['components'], ['query_inventory_observation'])
 
     def test_bind_update_preserves_history_and_reports_structure(self):
         binding=self.root/'state/catalog.json'
