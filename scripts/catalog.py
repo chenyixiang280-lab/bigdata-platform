@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -32,6 +33,20 @@ def member_path(relative: str) -> str:
     if path.is_absolute() or '..' in path.parts or '\\' in relative:
         raise ValueError('UNSAFE_ARCHIVE_REFERENCE')
     return 'provenance/' + path.as_posix()
+
+
+def resolve_catalog(binding: Path | None, root: Path = SKILL_ROOT) -> tuple[Path, str]:
+    local = binding if binding is not None else root / '.local/catalog.json'
+    if local.exists():
+        config = json.loads(local.read_text(encoding='utf-8'))
+        return Path(config['archive']), config['sha256']
+    if binding is None and (root / 'knowledge').is_dir():
+        release = json.loads((root / 'catalog-release.json').read_text(encoding='utf-8'))
+        name = release['asset_name']
+        if Path(name).name != name or not name.endswith('.zip'):
+            raise ValueError('INVALID_RELEASE_ASSET_NAME')
+        return root / 'knowledge' / name, release['sha256']
+    raise ValueError('NO_CATALOG_BOUND_USE_BIND')
 
 
 class Catalog:
@@ -83,7 +98,18 @@ class Catalog:
         return record
 
     def validate(self) -> dict:
-        if self.zip.testzip() is not None:
+        manifest = 'distribution-manifest.json'
+        if manifest in self.zip.namelist():
+            receipt = self.read_json(manifest)
+            if receipt.get('format') != 'bigdata-platform-catalog-v1':
+                raise ValueError('UNKNOWN_DISTRIBUTION_FORMAT')
+            hashes = receipt['included_members_sha256']
+            if set(hashes) != set(self.zip.namelist()) - {manifest}:
+                raise ValueError('DISTRIBUTION_MEMBER_SET_MISMATCH')
+            for name, expected in hashes.items():
+                if hashlib.sha256(self.zip.read(name)).hexdigest() != expected:
+                    raise ValueError('DISTRIBUTION_MEMBER_HASH_MISMATCH')
+        elif self.zip.testzip() is not None:
             raise ValueError('ZIP_CRC_FAILED')
         verified: set[str] = set()
         for fqn, entry in self.index.items():
@@ -116,23 +142,55 @@ class Catalog:
         return {'tables': len(self.tables), 'verified_text_files': len(verified), 'sha256': self.sha256,
                 'identity_and_content_validation': 'PASS'}
 
-    def summary(self) -> dict:
-        return {'archive_sha256': self.sha256, 'tables': len(self.tables),
-                'databases': len({x.split('.', 1)[0] for x in self.tables}),
-                'provenance': self.provenance_summary, 'current_platform_state': 'NOT_LIVE_VERIFIED'}
+    def scope(self, database: str | None) -> dict:
+        if database is None:
+            return self.tables
+        rows = {k: v for k, v in self.tables.items() if k.partition('.')[0] == database}
+        if not rows:
+            raise ValueError('EXACT_DATABASE_NOT_FOUND')
+        return rows
 
-    def search(self, keyword: str, fields: bool = False, limit: int = 30) -> dict:
+    def summary(self, database: str | None = None) -> dict:
+        rows = self.scope(database)
+        entries = [self.index[name] for name in rows]
+        schemas = [row.get('schema') or {} for row in rows.values()]
+        coverage = {
+            'ordinary_fields': sum(len(s.get('fieldsInfos') or []) for s in schemas),
+            'partition_fields': sum(len(s.get('partitions') or []) for s in schemas),
+            'schema_status': Counter(r.get('schema_status') or 'UNKNOWN' for r in rows.values()),
+            'query_inventory': Counter((r.get('query_inventory_observation') or {}).get('status')
+                                       or 'NO_OBSERVATION' for r in rows.values()),
+            'lineage_status': Counter(e.get('lineage_status') or 'UNKNOWN' for e in entries),
+            'tables_with_sql_evidence': sum(bool(e.get('sources')) for e in entries),
+            'tables_with_related_task_sources_only': sum(bool(e.get('related_task_sources')) and
+                                                         not e.get('sources') for e in entries),
+            'tables_with_description_evidence': sum(bool(e.get('description') or e.get('reused_description_evidence'))
+                                                    for e in entries),
+        }
+        result = {'archive_sha256': self.sha256, 'tables': len(rows), 'database': database,
+                  'databases': len({x.partition('.')[0] for x in rows}), 'coverage': coverage,
+                  'current_platform_state': 'NOT_LIVE_VERIFIED', 'authorization': 'NOT_VERIFIED_BY_METADATA'}
+        if database is None:
+            result['provenance'] = self.provenance_summary
+        return result
+
+    def search(self, keyword: str, fields: bool = False, limit: int = 30, database: str | None = None) -> dict:
         if not keyword.strip() or not 1 <= limit <= 200:
             raise ValueError('SEARCH_REQUIRES_KEYWORD_AND_LIMIT_1_TO_200')
         matches = []
         word = keyword.casefold()
-        for name, row in self.tables.items():
+        for name, row in self.scope(database).items():
             description = (row.get('detail') or {}).get('tableDesc') or row.get('inventory_description') or ''
-            columns = [c for c in (row.get('schema') or {}).get('fieldsInfos', [])
-                       if fields and word in (str(c.get('name') or '') + str(c.get('comment') or '')).casefold()]
-            if columns or word in (name + description).casefold():
+            schema = (row.get('schema') or {}) if fields else {}
+            columns, partitions = (
+                [c for c in schema.get(key) or [] if any(word in str(c.get(k) or '').casefold()
+                                                         for k in ('name', 'comment'))]
+                for key in ('fieldsInfos', 'partitions')
+            )
+            if columns or partitions or word in (name + description).casefold():
                 matches.append({'fqn': name, 'native_id': row['native_id'], 'description': description,
                                 'heat': row.get('heat'), 'matched_fields': columns,
+                                'matched_partitions': partitions,
                                 'sql_source_status': self.index[name].get('sql_source_status')})
         matches.sort(key=lambda r: -((r.get('heat') or {}).get('hotValue') or 0))
         return {'matches_total': len(matches), 'returned': min(limit, len(matches)), 'tables': matches[:limit],
@@ -157,10 +215,12 @@ class Catalog:
                 return {**result, 'status': 'NOT_CAPTURED', 'task_source': reference}
             task = self.read_json(member_path(reference['task_record']))
             return {**result, 'status': reference['status'], 'task_source': reference, 'task': task}
-        if kind == 'sql':
-            artifacts = entry.get('sources', [])
+        if kind in ('sql', 'related'):
+            artifacts = entry.get('sources' if kind == 'sql' else 'related_task_sources', [])
             if not artifacts:
-                return {**result, 'status': 'NOT_CAPTURED', 'task_source': entry.get('task_source')}
+                return {**result, 'status': 'NOT_CAPTURED', 'task_source': entry.get('task_source'),
+                        'sql_source_status': entry.get('sql_source_status'),
+                        'related_task_sources_count': len(entry.get('related_task_sources', []))}
             if not 0 <= index < len(artifacts):
                 raise ValueError('SOURCE_INDEX_OUT_OF_RANGE')
             item = artifacts[index]
@@ -174,8 +234,14 @@ class Catalog:
         content = self.zip.read(member_path(item['path']))
         if hashlib.sha256(content).hexdigest() != item['sha256']:
             raise ValueError('SOURCE_CONTENT_HASH_MISMATCH')
-        status = (entry.get('task_source', {}).get('status') if item.get('origin') == 'TASK_DEVELOPMENT_PAGE_SOURCE'
-                  else entry.get('sql_source_status')) if kind == 'sql' else entry.get('description_status')
+        if kind == 'related':
+            status = 'RELATED_TASK_ONLY'
+            result.update(table_specific_sql_verified=False, note=entry.get('related_task_sources_note'))
+        elif kind == 'sql':
+            status = (entry.get('task_source', {}).get('status') if item.get('origin') == 'TASK_DEVELOPMENT_PAGE_SOURCE'
+                      else entry.get('sql_source_status'))
+        else:
+            status = entry.get('description_status')
         return {**result, 'status': status,
                 'evidence': item, 'text': content.decode('utf-8-sig')}
 
@@ -186,8 +252,9 @@ def difference(old: Catalog, new: Catalog) -> dict:
     for name in sorted(before & after):
         if old.tables[name]['native_id'] != new.tables[name]['native_id']:
             identities.append({'fqn': name, 'old': old.tables[name]['native_id'], 'new': new.tables[name]['native_id']})
-        components = [k for k in ('schema', 'detail', 'heat', 'query_inventory_observation')
+        components = [k for k in ('schema', 'detail', 'heat', 'query_inventory_observation', 'schema_observation')
                       if old.tables[name].get(k) != new.tables[name].get(k)]
+        components += [k for k in ('sources', 'related_task_sources') if old.index[name].get(k) != new.index[name].get(k)]
         a, b = old.record(name), new.record(name)
         components += [k for k in ('lineage', 'assets', 'description', 'task_source') if a.get(k) != b.get(k)]
         if components:
@@ -224,22 +291,23 @@ def bind(path: Path, expected_sha: str, binding: Path) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binding', type=Path, default=DEFAULT_BINDING)
+    parser.add_argument('--binding', type=Path)
     parser.add_argument('--archive', type=Path)
     commands = parser.add_subparsers(dest='command', required=True)
-    for name in ('summary', 'validate'):
-        commands.add_parser(name)
+    commands.add_parser('validate')
+    commands.add_parser('summary').add_argument('--database')
     search = commands.add_parser('search')
+    search.add_argument('--database')
     search.add_argument('keyword'); search.add_argument('--fields', action='store_true'); search.add_argument('--limit', type=int, default=30)
     for name in ('table', 'lineage', 'sources', 'text'):
         p = commands.add_parser(name); p.add_argument('fqn')
         if name == 'text':
-            p.add_argument('--kind', choices=['sql', 'description', 'task'], required=True); p.add_argument('--index', type=int, default=0)
+            p.add_argument('--kind', choices=['sql', 'related', 'description', 'task'], required=True); p.add_argument('--index', type=int, default=0)
     p = commands.add_parser('bind'); p.add_argument('--archive', type=Path, required=True); p.add_argument('--sha256', required=True)
     p = commands.add_parser('diff'); p.add_argument('--old', type=Path, required=True); p.add_argument('--new', type=Path, required=True); p.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.command == 'bind':
-        result = bind(args.archive, args.sha256, args.binding)
+        result = bind(args.archive, args.sha256, args.binding or DEFAULT_BINDING)
     elif args.command == 'diff':
         with Catalog(args.old) as old, Catalog(args.new) as new:
             old.validate(); new.validate(); result = difference(old, new)
@@ -247,15 +315,14 @@ def main() -> None:
     else:
         expected = None
         if not args.archive:
-            if not args.binding.exists():
-                raise ValueError('NO_CATALOG_BOUND_USE_BIND')
-            binding = json.loads(args.binding.read_text(encoding='utf-8'))
-            args.archive, expected = Path(binding['archive']), binding['sha256']
+            args.archive, expected = resolve_catalog(args.binding)
         with Catalog(args.archive, expected) as catalog:
-            if args.command in ('summary', 'validate'):
-                result = getattr(catalog, args.command)()
+            if args.command == 'summary':
+                result = catalog.summary(args.database)
+            elif args.command == 'validate':
+                result = catalog.validate()
             elif args.command == 'search':
-                result = catalog.search(args.keyword, args.fields, args.limit)
+                result = catalog.search(args.keyword, args.fields, args.limit, args.database)
             elif args.command == 'table':
                 result = catalog.table(args.fqn)
             elif args.command == 'lineage':

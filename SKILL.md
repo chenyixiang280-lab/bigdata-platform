@@ -1,11 +1,11 @@
 ---
 name: bigdata-platform
-description: "在大数据平台场景查找表、核对字段与分区、追溯血缘和SQL取值逻辑、编写查询与任务草稿，并维护可版本更新的离线元数据知识包。适用于查表、表结构、资产说明、血缘、创建任务准备及数据地图更新；真实查询、任务创建/运行/发布按当前用户授权分别执行。"
+description: "在大数据平台离线查表，按库检索字段和分区、统计证据覆盖，核对资产说明，追溯血缘、SQL 与关联任务，编写查询和任务草稿，比较或更新数据地图知识包。真实查询、任务创建、运行和发布需分别核对当前授权。"
 ---
 
 # 大数据平台
 
-先用已绑定的离线知识包回答。只有缺少证据、用户要求最新状态或需要真实操作时才访问平台。结构齐全不表示SQL/血缘齐全，归档成功也不表示当前生产版本已确认。
+先用本机绑定的知识包。没有绑定时，离线整包会读取清单指定的随附 ZIP 并核对 SHA-256。只有缺少证据、用户要求最新状态或需要真实操作时才访问平台。结构齐全不表示SQL/血缘齐全，归档成功也不表示当前生产版本已确认。
 
 ## 选择工作流
 
@@ -21,16 +21,18 @@ description: "在大数据平台场景查找表、核对字段与分区、追溯
 脚本只使用Python标准库，不启动浏览器、不联网、不执行SQL，也不执行知识包内代码。命令从本技能目录运行，或使用脚本绝对路径。
 
 ```powershell
-python scripts/catalog.py bind --archive <知识包.zip> --sha256 <已核对的SHA256>
-python scripts/catalog.py summary
-python scripts/catalog.py search "统筹" --fields
+python scripts/catalog.py validate
+python scripts/catalog.py summary --database dm_newretail
+python scripts/catalog.py search "week_first_date" --fields --database dm_newretail
 python scripts/catalog.py table dm_oper.dm_trans_med_insu_shop_goods_sum_sale_dip
 python scripts/catalog.py lineage dm_oper.dm_trans_med_insu_shop_goods_sum_sale_dip
 python scripts/catalog.py sources dm_oper.dm_trans_med_insu_shop_goods_sum_sale_dip
 python scripts/catalog.py text dm_oper.dm_trans_med_insu_shop_goods_sum_sale_dip --kind sql --index 0
 ```
 
-每次读包验证文件SHA；`bind`另外校验表身份和引用文件哈希。绑定存于本机 `.local/catalog.json`，不上传GitHub。新机器从本仓库公开Release下载知识包，再执行bind。未绑定时明确提示所需文件，不悄悄选择旧目录。
+去掉 `--database` 可看全库。字段命中和分区命中分列，表名或说明命中也会返回。若 `sources` 仅有 `related_task_sources`，用 `text <库.表> --kind related --index 0` 读取线索。若正文明确写入目标表，单独报告该归档版本的写入证据，保留关联状态与生产版本未核验的说明。
+
+只安装了源码时，按[安装与更新](references/update.md)下载并绑定知识包。已有绑定或随包哈希校验失败时停止并报告冲突，不能自行换包。临时显式指定 `--archive` 时须另核可信 SHA-256。
 
 ## 必须保留的判断边界
 

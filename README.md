@@ -19,7 +19,21 @@
 使用 $bigdata-platform 对比新旧知识包并更新本机绑定，保留旧版本。
 ```
 
-## 安装
+## 离线整包安装
+
+在 [v1.2.0 发布页](https://github.com/chenyixiang280-lab/bigdata-platform/releases/tag/v1.2.0) 下载 `bigdata-platform-1.2.0-offline.zip` 和同名 `.sha256`，核对外层文件哈希。整包包含技能及已验证的 2026-12-01 知识包。需要 Python 3.12+，无需联网或第三方包。
+
+把外层 ZIP 解压到空目录，保留 `bigdata-platform/knowledge/knowledge-20261201.zip` 原样。在解压出的 `bigdata-platform` 目录运行以下命令。
+
+```powershell
+python scripts/catalog.py validate
+python scripts/catalog.py summary --database dm_newretail
+python scripts/catalog.py search week_first_date --fields --database dm_newretail
+```
+
+验证后将整个 `bigdata-platform` 文件夹放入 `~/.codex/skills/`。新设备无需手工绑定。升级已有安装时保留原 `.local/` 及知识包，原绑定优先。重启或重新加载技能后使用。
+
+## Git 源码安装
 
 需要Python 3.12+，离线脚本不依赖第三方包。可直接从GitHub公开页面下载仓库和Release知识包；下方GitHub CLI命令也是一种下载方式。
 
@@ -50,4 +64,4 @@ python -m unittest discover -s tests -v
 python scripts/catalog.py validate
 ```
 
-专项覆盖精确身份、哈希损坏、空血缘、不执行源码、版本切换/历史保留、ID变化拒绝、分发排除日志和凭据。真实知识包另作表数、字段、血缘、源代码及分发前后逐组件对照；结果见`VALIDATION.md`。
+专项覆盖整包自动读取、分库统计、分区检索、关联任务证据、分发清单完整性、精确身份、哈希损坏、空血缘、不执行源码、版本切换/历史保留、ID变化拒绝、分发排除日志和凭据。真实知识包另作表数、字段、血缘、源代码及分发前后逐组件对照；结果见`VALIDATION.md`。

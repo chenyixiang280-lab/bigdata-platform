@@ -4,13 +4,24 @@
 
 读取 `snapshot/snapshot.json` 和 `provenance/index.json`，不依赖目录绝对路径。完整归档包和精简skill知识包均可读取；不自动兼容未知格式。
 
-`summary`返回实际表数、结构/热度组件和原始覆盖摘要。`table`返回字段、分区、详情、热度及各组件时点。`search --fields`同时匹配字段名和注释，只返回命中表及命中字段，不全量打印目录。
+`summary` 的 `coverage` 按当前快照和逐表索引统计普通字段数、分区字段数、结构状态、查询清单、血缘和 SQL 证据。全库输出另保留 `provenance` 原始摘要，其中部分历史分项只覆盖当时采过的表。按库查询时只返回该库的统计。
+
+`summary` 和 `search` 支持 `--database dm_newretail` 精确限定库名。库名未命中会报错，不自动扩大到全库。`search --fields` 在表名、说明之外检索普通字段和分区的名称、注释。用 `matched_fields` 和 `matched_partitions` 判断命中位置，两者皆空表示仅表名或说明命中。检索默认返回 30 张表，`--limit` 可取 1–200。比较 `matches_total` 与 `returned`，结果不全时先缩小检索范围，不能把返回页当成全集。用 `table` 复核类型、详情、热度及各组件时点。分区字段数不表示实际分区数量。
 
 `table` 的 `query_inventory_observation` 记录查询清单的来源与观察时点。`LISTED` 表示当次清单列出，`NOT_LISTED` 表示当次未列出，`null` 表示包内没有这项证据。执行 SELECT 须单独核验。`schema_observation` 记录专项结构读取结果；失败时仍按原时点解释已存结构。
 
 `lineage`返回该表已观察的一层上下游和采集状态。需要多层时对已存在的上游表重复调用；包外节点标为引用，不能假设已取得结构或扩大平台采集。
 
-`sources`列出资产SQL、任务源码与相关任务SQL的路径/版本。`text --kind sql|description|task`按需读取。task模式用于检查任务更名等未能直接关联的原始源码，必须保留关联状态，不把它自动当作当前表的生产逻辑。
+`sources` 列出归档路径、版本和状态。先按类型选证据，再读正文。SQL 索引从 0 开始，索引顺序不能证明版本新旧。
+
+| 命令参数 | 来源与适用范围 |
+|---|---|
+| `text <库.表> --kind sql --index 0` | 仅查本表 `sources`。无记录时保留采集状态与关联线索数量。 |
+| `text <库.表> --kind related --index 0` | 查 `related_task_sources`。同一生产任务可能写多表，先检查 `evidence.observed_asset_table`、任务版本及 SQL 实际输出目标。`RELATED_TASK_ONLY` 仅作线索。 |
+| `text <库.表> --kind task` | 查看任务原始记录，保留更名、权限和版本状态。 |
+| `text <库.表> --kind description` | 读取说明或复用证据，核对时点。 |
+
+关联索引和 SQL 正文要分开判断。例如，同一任务可能依次写入两张表，只在其中一张表的资产页归档。排除注释、字符串和仅在 FROM/JOIN 出现的引用，逐段核对写入目标和对应 SELECT。若正文明确写入所查的完整库表，可引用为该版本的写入证据，仍保留 `RELATED_TASK_ONLY`，不把它计入直接归档数量，也不推断当前生产版本。动态库名或变量无法解析时标为待核实。
 
 ## 证据强度
 
@@ -27,6 +38,7 @@
 
 ## 常见缺口
 
+- `NOT_CAPTURED_IN_SCHEMA_REFRESH` 表示该次只采结构。不能判定血缘为空、源码缺失或无权限。
 - `OBSERVED_EMPTY` / `ASSET_LIST_EMPTY_AT_ENDPOINT`：该次接口空返回，不能单独推断无血缘或无权限。
 - `PERMISSION_DENIED`：该次任务读取明确拒绝；可申请任务源码只读权限。
 - `SOURCE_HIDDEN_FOR_READABLE_OFFLINE`：READABLE但任务下线，正常查看页不展示源码；不能用直连接口绕过。

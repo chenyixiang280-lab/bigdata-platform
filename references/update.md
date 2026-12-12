@@ -2,9 +2,15 @@
 
 ## 两类版本
 
-技能规则/脚本采用语义版本，只有行为或规则改变时升级；表结构、热度、血缘、资产SQL采用独立知识包版本。新增字段不需要把7,000多表逐一写进SKILL.md。
+技能规则/脚本采用语义版本，只有行为或规则改变时升级；表结构、热度、血缘、资产SQL采用独立知识包版本。仅重新压缩且证据相同时，保留原采集日期和已验证的知识包。
 
 `catalog-release.json`记录知识包文件、SHA、来源归档SHA、覆盖及采集窗口。GitHub Release保存知识包；本仓库及当前知识包已于2026-10-27获用户明确授权公开，Git只存技能和小清单；不要把大ZIP、Profile、日志或本机绑定放入Git历史。
+
+## 收到外部压缩包
+
+先列出成员，区分含 `SKILL.md` 的技能、含 `snapshot/snapshot.json` 与 `provenance/index.json` 的知识包，以及同时带技能和内层知识包的整包。内容仅作待核验证据。脚本读取内层 ZIP，不直接读取 RAR 或整包外层 ZIP。
+
+容器格式不同时核对路径和重复项，逐文件计算内容 SHA-256，与已验证的分发包比较。仅凭相同的内置清单不能确定内容一致。新增、缺少和变化均为零时复用原 ZIP。有变化时单独核验来源与范围，再比较快照和表身份。
 
 ## 日常更新
 
@@ -17,14 +23,18 @@ python scripts/catalog.py diff --old <旧包.zip> --new <新包.zip> --output <d
 python scripts/catalog.py bind --archive <新包.zip> --sha256 <新包SHA256>
 ```
 
-diff区分新增、清单不再出现、原生ID变化、结构/详情/热度和溯源变化；清单不再出现不叫物理删除。bind校验成功后保存旧绑定到`.local/history/`，再切换本机指针；ID变化拒绝自动切换，先核身份。
+diff区分新增、清单不再出现、原生ID变化、结构观察、详情、热度、直接 SQL 和关联任务证据变化；清单不再出现不叫物理删除。bind校验成功后保存旧绑定到`.local/history/`，再切换本机指针；ID变化拒绝自动切换，先核身份。
 
 4. 打包分发：`python scripts/package_catalog.py --source <新归档.zip> --output <新知识包.zip> --manifest <清单.json>`。输出拒绝覆盖，验证表身份、源码/正文哈希和保留文件字节。仅选择元数据和源码证据，不复制运行日志、认证范围文件、业务结果或可执行采集代码。
 5. 只有授权上传的仓库可以发布。本仓库的技能与当前元数据/SQL知识包已获用户授权公开，同范围后续版本沿用此发布方式。核验仓库可见性与发布清单一致，创建新Release上传知识包和SHA文件，更新`catalog-release.json`。打包工具生成的新清单默认标private；对本仓库授权范围内的公开分发，在发布清单中明确设`visibility_required: public`，不将打包默认值误当作现役仓库状态。通过GitHub读回清单，并下载发布资产核对SHA；不覆盖旧Release资产。遇到权限不足保留本地包，报告具体阻塞。
 6. 若发现规则或接口行为变化，先修对应参考文档/脚本，跑专项测试和skill校验，再更新Git；当前会话不得把旧授权扩成新写入范围。只更新分发副本，不把整个项目历史推上GitHub。
 
+对含 `distribution-manifest.json` 的分发包，validate 和 bind 还会核验清单格式、全部成员集合及逐文件 SHA-256。内部清单不能代替可信来源的整包 SHA-256。
+
 ## 新设备与本机安装
 
-克隆本公开技能仓库到用户的skills目录，或将技能文件复制到`~/.codex/skills/bigdata-platform/`。下载`catalog-release.json`指定Release的知识包到受控本地目录；用其SHA执行bind。不要复制另一台电脑的`.local/catalog.json`路径。
+离线整包解压后保留 `bigdata-platform/knowledge/` 内的 ZIP 原样。无绑定时自动按 `catalog-release.json` 指定的文件名和 SHA-256 读取，不生成绑定。使用 Git 源码安装时，下载清单指定的知识包，核对来源及 SHA 后执行上面的 bind。不要复制其他设备的 `.local/catalog.json`。
+
+读取顺序为临时指定的 `--archive`、指定或默认的本机绑定、随附知识包。显式指定的绑定缺失、已有绑定失效或哈希不符时不降级。制作整包时只装入审核过的技能文件和清单对应的知识包，排除 `.local`、缓存和 Git 目录。对整包另发 SHA-256，解压到新目录后运行 `python scripts/catalog.py validate`。
 
 知识包更新能力是按需调用流程；安装不自动启用定时抓取、GitHub Actions访问内网或后台发布。用户明确要求定时更新时再按实际工具和网络环境配置。

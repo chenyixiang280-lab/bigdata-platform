@@ -8,7 +8,7 @@ import unittest
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts'))
-from catalog import Catalog, bind, digest, difference, member_path
+from catalog import Catalog, bind, digest, difference, member_path, resolve_catalog
 from package_catalog import package
 
 
@@ -36,11 +36,83 @@ def fixture(path, *, native='id-a', field='amount', status='HISTORICAL_AVAILABLE
 class CatalogTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
-        self.root=Path(self.temp.name)
+        self.root=Path(self.temp.name).resolve()
         self.archive=fixture(self.root/'a.zip')
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_database_scope_and_partition_hits(self):
+        with Catalog(self.archive) as catalog:
+            summary = catalog.summary('demo')
+            self.assertEqual(summary['coverage']['ordinary_fields'], 1)
+            self.assertEqual(summary['coverage']['partition_fields'], 1)
+            self.assertEqual(summary['coverage']['query_inventory'], {'NO_OBSERVATION': 1})
+            self.assertNotIn('provenance', summary)
+            self.assertEqual(catalog.search('dt', database='demo')['matches_total'], 0)
+            hit = catalog.search('DT', fields=True, database='demo')['tables'][0]
+            self.assertEqual(hit['matched_fields'], [])
+            self.assertEqual(hit['matched_partitions'][0]['name'], 'dt')
+            with self.assertRaisesRegex(ValueError, 'EXACT_DATABASE'):
+                catalog.search('sales', database='dem')
+
+    def test_related_sql_is_separate_and_verified(self):
+        with Catalog(self.archive) as catalog:
+            entry = catalog.entry('demo.sales')
+            entry['related_task_sources'] = entry.pop('sources')
+            coverage = catalog.summary()['coverage']
+            self.assertEqual(coverage['tables_with_sql_evidence'], 0)
+            self.assertEqual(coverage['tables_with_related_task_sources_only'], 1)
+            self.assertEqual(catalog.text('demo.sales', 'sql')['status'], 'NOT_CAPTURED')
+            related = catalog.text('demo.sales', 'related')
+            self.assertEqual(related['text'], 'SELECT 1;')
+            self.assertEqual(related['status'], 'RELATED_TASK_ONLY')
+            self.assertFalse(related['table_specific_sql_verified'])
+            self.assertFalse(related['production_version_verified'])
+            with self.assertRaisesRegex(ValueError, 'INDEX_OUT_OF_RANGE'):
+                catalog.text('demo.sales', 'related', 1)
+            entry['related_task_sources'][0]['sha256'] = 'bad'
+            with self.assertRaisesRegex(ValueError, 'HASH_MISMATCH'):
+                catalog.text('demo.sales', 'related')
+
+    def test_sql_only_change_is_reported(self):
+        other = fixture(self.root/'other.zip', code='SELECT 2;')
+        with Catalog(self.archive) as old, Catalog(other) as new:
+            self.assertEqual(difference(old, new)['changed'][0]['components'], ['sources'])
+
+    def test_bundled_archive_is_pinned_and_never_overrides_a_binding(self):
+        knowledge = self.root/'knowledge'
+        knowledge.mkdir()
+        bundled = fixture(knowledge/'catalog.zip')
+        manifest = {'asset_name': bundled.name, 'sha256': digest(bundled)}
+        (self.root/'catalog-release.json').write_text(json.dumps(manifest))
+        with Catalog(*resolve_catalog(None, self.root)) as catalog:
+            self.assertEqual(catalog.path, bundled)
+        self.assertFalse((self.root/'.local').exists())
+        with self.assertRaisesRegex(ValueError, 'NO_CATALOG'):
+            resolve_catalog(self.root/'missing.json', self.root)
+        bundled.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'HASH_CHANGED'):
+            Catalog(*resolve_catalog(None, self.root))
+        bind(self.archive, digest(self.archive), self.root/'.local/catalog.json')
+        self.assertEqual(resolve_catalog(None, self.root), (self.archive, digest(self.archive)))
+
+    def test_distribution_manifest_covers_schema_and_extra_members(self):
+        output = self.root/'distribution.zip'
+        package(self.archive, output, self.root/'manifest.json')
+        altered = self.root/'altered.zip'
+        with ZipFile(output) as src, ZipFile(altered, 'w') as out:
+            for name in src.namelist():
+                data = src.read(name)
+                if name == 'snapshot/snapshot.json':
+                    data = data.replace(b'amount', b'net_amount')
+                out.writestr(name, data)
+        with Catalog(altered) as catalog, self.assertRaisesRegex(ValueError, 'MEMBER_HASH_MISMATCH'):
+            catalog.validate()
+        with ZipFile(output, 'a') as out:
+            out.writestr('extra.txt', 'unlisted')
+        with Catalog(output) as catalog, self.assertRaisesRegex(ValueError, 'MEMBER_SET_MISMATCH'):
+            catalog.validate()
 
     def test_exact_lookup_fields_and_empty_lineage(self):
         with Catalog(self.archive) as c:
